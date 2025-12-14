@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Content Strategist</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Inter font -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary-color: #2563EB; /* Blue-600 */
+            --background-color: #0F172A; /* Slate-900 */
+            --card-color: #1E293B; /* Slate-800 */
+            --text-color: #F1F5F9; /* Slate-100 */
+            --secondary-text-color: #94A3B8; /* Slate-400 */
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--background-color);
+            color: var(--text-color);
+        }
+        /* Custom scrollbar for the textarea */
+        textarea::-webkit-scrollbar {
+            width: 8px;
+        }
+        textarea::-webkit-scrollbar-thumb {
+            background-color: var(--card-color);
+            border-radius: 4px;
+        }
+        textarea::-webkit-scrollbar-track {
+            background-color: var(--background-color);
+        }
+        .container-shadow {
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+        }
+    </style>
+</head>
+<body class="min-h-screen p-4 md:p-8 flex justify-center items-start">
+
+    <div class="w-full max-w-4xl container-shadow rounded-xl p-6 md:p-10 bg-gray-900/90 backdrop-blur-sm mt-4">
+        <header class="text-center mb-8">
+            <h1 class="text-4xl font-extrabold text-white mb-2">
+                AI Content Strategist 🧠
+            </h1>
+            <p class="text-slate-400">
+                Paste your content, and let Gemini generate summaries and fresh ideas.
+            </p>
+        </header>
+
+        <main>
+            <!-- Input Area -->
+            <div class="mb-6">
+                <label for="content-input" class="block text-lg font-semibold mb-2 text-slate-300">
+                    Paste Your Article or Text Here:
+                </label>
+                <textarea id="content-input" rows="10" 
+                    class="w-full p-4 rounded-lg bg-slate-800 border border-slate-700 focus:ring-blue-500 focus:border-blue-500 text-white resize-none" 
+                    placeholder="E.g., A draft of your blog post, a detailed report, or lecture notes. Aim for at least 300 characters for a good summary."></textarea>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="flex flex-col sm:flex-row gap-4 mb-8">
+                <button id="summarize-btn" 
+                    class="flex-1 px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl transition duration-200 disabled:opacity-50 disabled:cursor-not-allowed">
+                    ✨ Summarize Content
+                </button>
+                <button id="idea-generator-btn" 
+                    class="flex-1 px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition duration-200 disabled:opacity-50 disabled:cursor-not-allowed">
+                    💡 Generate 3 Strategy Ideas
+                </button>
+            </div>
+
+            <!-- Output Area -->
+            <div id="output-area" class="mt-6 space-y-6">
+                <div class="p-6 bg-slate-800 rounded-xl border border-slate-700 hidden" id="summary-card">
+                    <h2 class="text-2xl font-bold text-blue-400 mb-3">Summary</h2>
+                    <p id="summary-output" class="text-slate-300 whitespace-pre-wrap"></p>
+                </div>
+
+                <div class="p-6 bg-slate-800 rounded-xl border border-slate-700 hidden" id="ideas-card">
+                    <h2 class="text-2xl font-bold text-indigo-400 mb-3">Strategic Ideas</h2>
+                    <ul id="ideas-output" class="space-y-3"></ul>
+                </div>
+
+                <div id="loading-spinner" class="hidden text-center p-6">
+                    <svg class="animate-spin h-8 w-8 text-blue-500 mx-auto" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    <p class="mt-2 text-slate-400">Gemini is thinking...</p>
+                </div>
+                
+                <div id="error-message" class="hidden p-4 bg-red-900 border border-red-700 text-red-300 rounded-lg"></div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        // Global variables for API communication
+        const apiKey = "";
+        const apiUrlBase = "https://generativelanguage.googleapis.com/v1beta/models/";
+        const modelName = "gemini-2.5-flash-preview-09-2025";
+        const maxRetries = 5;
+
+        // UI elements
+        const contentInput = document.getElementById('content-input');
+        const summarizeBtn = document.getElementById('summarize-btn');
+        const ideaGeneratorBtn = document.getElementById('idea-generator-btn');
+        const summaryCard = document.getElementById('summary-card');
+        const summaryOutput = document.getElementById('summary-output');
+        const ideasCard = document.getElementById('ideas-card');
+        const ideasOutput = document.getElementById('ideas-output');
+        const loadingSpinner = document.getElementById('loading-spinner');
+        const errorMessage = document.getElementById('error-message');
+
+        /**
+         * Generic function to call the Gemini API with exponential backoff.
+         * @param {object} payload - The body payload for the API request.
+         * @param {boolean} isJsonExpected - True if a structured JSON response is expected.
+         * @returns {Promise<string|object|null>} The generated text, parsed JSON object, or null on failure.
+         */
+        async function callGeminiApi(payload, isJsonExpected = false) {
+            errorMessage.classList.add('hidden');
+            let lastError = null;
+
+            for (let attempt = 0; attempt < maxRetries; attempt++) {
+                const delay = Math.pow(2, attempt) * 1000 + Math.random() * 1000;
+                
+                try {
+                    const apiUrl = `${apiUrlBase}${modelName}:generateContent?key=${apiKey}`;
+                    
+                    const headers = { 'Content-Type': 'application/json' };
+                    if (isJsonExpected) {
+                         // When expecting JSON, the model handles the response type internally,
+                         // but we still send the request as application/json.
+                    }
+
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: headers,
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                        const errorBody = await response.text();
+                        throw new Error(`API returned status ${response.status}: ${errorBody}`);
+                    }
+
+                    const result = await response.json();
+                    const candidate = result.candidates?.[0];
+                    
+                    if (candidate && candidate.content?.parts?.[0]?.text) {
+                        const textContent = candidate.content.parts[0].text.trim();
+                        
+                        if (isJsonExpected) {
+                            try {
+                                // The JSON structure will be returned as a string that needs parsing
+                                return JSON.parse(textContent);
+                            } catch (e) {
+                                throw new Error("Failed to parse structured JSON response from model.");
+                            }
+                        }
+                        
+                        return textContent;
+                    } else {
+                        throw new Error("API response was valid but contained no generated text.");
+                    }
+
+                } catch (error) {
+                    lastError = error;
+                    if (attempt < maxRetries - 1) {
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                    } else {
+                        console.error("Gemini API call failed after multiple retries:", lastError);
+                        errorMessage.textContent = `Error: ${lastError.message}. Please check your input and try again.`;
+                        errorMessage.classList.remove('hidden');
+                        return null;
+                    }
+                }
+            }
+        }
+
+        /**
+         * Resets the UI and enables/disables buttons.
+         * @param {boolean} loading - Whether to set the UI to a loading state.
+         */
+        function setUiState(loading) {
+            summarizeBtn.disabled = loading;
+            ideaGeneratorBtn.disabled = loading;
+            contentInput.disabled = loading;
+            loadingSpinner.classList.toggle('hidden', !loading);
+            
+            if (!loading) {
+                // Hide error and spinner on completion
+                errorMessage.classList.add('hidden');
+            }
+        }
+
+        /**
+         * Clears all output cards.
+         */
+        function clearOutput() {
+            summaryCard.classList.add('hidden');
+            ideasCard.classList.add('hidden');
+            summaryOutput.textContent = '';
+            ideasOutput.innerHTML = '';
+        }
+
+        /**
+         * Summarizes the content using the Gemini API.
+         */
+        async function summarizeContent() {
+            const content = contentInput.value.trim();
+            if (content.length < 50) {
+                errorMessage.textContent = "Please enter more content (at least 50 characters) to summarize.";
+                errorMessage.classList.remove('hidden');
+                return;
+            }
+
+            clearOutput();
+            setUiState(true);
+
+            const systemPrompt = "You are a professional content editor. Your task is to provide a concise, single-paragraph executive summary of the provided text. The summary must be informative, objective, and no longer than 150 words.";
+            const userQuery = `Summarize the following text:\n\n---\n\n${content}`;
+            
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+            };
+
+            const summary = await callGeminiApi(payload, false);
+
+            if (summary) {
+                summaryOutput.textContent = summary;
+                summaryCard.classList.remove('hidden');
+            }
+            setUiState(false);
+        }
+
+        /**
+         * Generates strategic ideas based on the content using structured JSON output.
+         */
+        async function generateIdeas() {
+            const content = contentInput.value.trim();
+            if (content.length < 50) {
+                errorMessage.textContent = "Please enter more content (at least 50 characters) to generate ideas.";
+                errorMessage.classList.remove('hidden');
+                return;
+            }
+
+            clearOutput();
+            setUiState(true);
+            
+            const systemPrompt = "You are a creative content strategist. Your task is to analyze the provided text and generate exactly three unique, high-impact strategic ideas or next steps, presented as a JSON array of strings.";
+            const userQuery = `Generate three strategic, actionable ideas related to the main topic of the following text:\n\n---\n\n${content}`;
+            
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: {
+                        type: "OBJECT",
+                        properties: {
+                            "ideas": {
+                                type: "ARRAY",
+                                description: "A list of exactly three creative, high-impact, actionable ideas or next steps.",
+                                items: { "type": "STRING" }
+                            }
+                        }
+                    }
+                }
+            };
+
+            const result = await callGeminiApi(payload, true);
+
+            if (result && result.ideas && Array.isArray(result.ideas)) {
+                ideasOutput.innerHTML = result.ideas.map(idea => 
+                    `<li class="flex items-start">
+                        <span class="text-indigo-400 text-xl mr-3 transform translate-y-0.5">&bull;</span>
+                        <p class="flex-1 text-slate-300">${idea}</p>
+                    </li>`
+                ).join('');
+                ideasCard.classList.remove('hidden');
+            } else if (result !== null) {
+                // Handle case where JSON structure was invalid/unexpected
+                errorMessage.textContent = "Error: The model returned an unexpected structure for the ideas. Please try again.";
+                errorMessage.classList.remove('hidden');
+            }
+
+            setUiState(false);
+        }
+
+        // Add event listeners
+        document.addEventListener('DOMContentLoaded', () => {
+            summarizeBtn.addEventListener('click', summarizeContent);
+            ideaGeneratorBtn.addEventListener('click', generateIdeas);
+
+            // Populate with placeholder text
+            contentInput.value = `Artificial intelligence (AI) is rapidly transforming the landscape of digital content creation. Tools powered by large language models, like Gemini, can automate tasks such as summarizing long documents, drafting emails, and generating novel ideas for blog posts or marketing campaigns. However, experts caution that relying too heavily on AI without human oversight can lead to generic or inaccurate content. The most effective strategy is a synergistic approach, where AI handles the heavy lifting of initial drafts and analysis, freeing up human creators to focus on strategic direction, voice, and quality control. This fusion of capabilities promises to dramatically increase content velocity and personalization, but it requires new skill sets for managing and verifying AI-generated output. Training employees on AI ethics and prompt engineering is becoming crucial for organizations looking to leverage these tools effectively.`;
+        });
+
+    </script>
+</body>
+</html>
